@@ -1,5 +1,3 @@
-import { Sparkles } from "lucide-react";
-
 export default function ThinkingBubble() {
   return (
     <div className="message ai">

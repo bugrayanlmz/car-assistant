@@ -1,7 +1,7 @@
 # LangChain
 langchain==1.2.14
 langchain-google-genai>=2.1.4
-langchain-pinecone
+langchain-pinecone>=0.2.0
 
 # PDF indexing (index_manuals.py)
 langchain-community>=0.3.22

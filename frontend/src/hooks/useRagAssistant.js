@@ -1,21 +1,35 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { API } from "../constants";
 import { getCurrentTime } from "../utils/helpers";
 import { useServerStatus } from "./useServerStatus";
+
+// Reads FastAPI's {"detail": ...} error body, falling back to the status code.
+async function readError(response) {
+  try {
+    const body = await response.json();
+    if (typeof body.detail === "string") return body.detail;
+  } catch {
+    // body was not JSON
+  }
+  return `Server error (HTTP ${response.status})`;
+}
 
 export function useRagAssistant() {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [vehicles, setVehicles] = useState([]);
+  const [vehiclesLoading, setVehiclesLoading] = useState(false);
   const [activeVehicle, setActiveVehicle] = useState(null);
-  const [vehicleLoading, setVehicleLoading] = useState(false);
+  const [loadingVehicleId, setLoadingVehicleId] = useState(null);
+  const [vehicleError, setVehicleError] = useState(null);
+  const streamAbortRef = useRef(null);
 
-  const { serverActive, serverLoading } = useServerStatus();
-
+  const { serverActive, serverLoading, model } = useServerStatus();
 
   useEffect(() => {
     if (!serverActive) return;
     const fetchVehicles = async () => {
+      setVehiclesLoading(true);
       try {
         const r = await fetch(`${API}/vehicles`);
         if (r.ok) {
@@ -24,6 +38,8 @@ export function useRagAssistant() {
         }
       } catch (e) {
         console.error("Failed to fetch vehicle list:", e);
+      } finally {
+        setVehiclesLoading(false);
       }
     };
     fetchVehicles();
@@ -31,21 +47,28 @@ export function useRagAssistant() {
 
   const selectVehicle = async (vehicle) => {
     if (activeVehicle?.id === vehicle.id) return;
-    setVehicleLoading(true);
-    setMessages([]);
+    setLoadingVehicleId(vehicle.id);
+    setVehicleError(null);
     try {
       const r = await fetch(`${API}/select_vehicle`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vehicle_id: vehicle.id }),
       });
-      if (r.ok) {
-        setActiveVehicle(vehicle);
+      if (!r.ok) {
+        setVehicleError(await readError(r));
+        return;
       }
+      // Only switch (and clear the chat) once the new vehicle is really ready.
+      streamAbortRef.current?.abort();
+      setMessages([]);
+      setLoading(false);
+      setActiveVehicle(vehicle);
     } catch (e) {
       console.error("Failed to select vehicle:", e);
+      setVehicleError("Cannot reach server.");
     } finally {
-      setVehicleLoading(false);
+      setLoadingVehicleId(null);
     }
   };
 
@@ -54,84 +77,104 @@ export function useRagAssistant() {
 
     const newMessage = { id: Date.now(), role: "user", content: question, time: getCurrentTime() };
     const aiMessageId = Date.now() + 1;
-    
-    
+
     setMessages((m) => [...m, newMessage]);
     setLoading(true);
 
     let aiMessageCreated = false;
+    const ensureAiMessage = () => {
+      if (aiMessageCreated) return;
+      aiMessageCreated = true;
+      setLoading(false);
+      setMessages((m) => [
+        ...m,
+        { id: aiMessageId, role: "ai", content: "", sources: [], time: getCurrentTime() },
+      ]);
+    };
+    const appendToAiMessage = (text) => {
+      ensureAiMessage();
+      setMessages((m) => m.map((msg) =>
+        msg.id === aiMessageId ? { ...msg, content: msg.content + text } : msg
+      ));
+    };
+
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
+    // Handles one complete SSE event. Returns true when the stream is finished.
+    const handleEvent = (event) => {
+      for (const line of event.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) continue;
+        if (dataStr === "[DONE]") return true;
+
+        let parsed;
+        try {
+          parsed = JSON.parse(dataStr);
+        } catch (err) {
+          console.error("Stream parse error:", err, dataStr);
+          continue;
+        }
+
+        if (parsed.type === "sources") {
+          ensureAiMessage();
+          setMessages((m) => m.map((msg) =>
+            msg.id === aiMessageId ? { ...msg, sources: parsed.sources } : msg
+          ));
+        } else if (parsed.type === "chunk") {
+          appendToAiMessage(parsed.content);
+        } else if (parsed.type === "error") {
+          appendToAiMessage("\n\nError: " + parsed.content);
+        }
+      }
+      return false;
+    };
 
     try {
       const r = await fetch(`${API}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, vehicle_id: activeVehicle.id }),
+        signal: controller.signal,
       });
 
       if (!r.ok) {
-        throw new Error("HTTP " + r.status);
+        appendToAiMessage("Error: " + (await readError(r)));
+        return;
       }
 
       const reader = r.body.getReader();
       const decoder = new TextDecoder("utf-8");
+      // A network read can end in the middle of an event, so keep the
+      // unfinished tail and only parse events once their "\n\n" has arrived.
+      let buffer = "";
+      let finished = false;
 
-      while (true) {
+      while (!finished) {
         const { done, value } = await reader.read();
-        if (done) break;
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
 
-        const chunkText = decoder.decode(value, { stream: true });
-        const lines = chunkText.split("\n");
+        const events = buffer.split("\n\n");
+        buffer = done ? "" : events.pop();
 
-        for (const line of lines) {
-          if (line.startsWith("data:")) {
-            const dataStr = line.replace("data:", "").trim();
-            if (!dataStr) continue;
-            
-            if (dataStr === "[DONE]") {
-              setLoading(false);
-              break;
-            }
-
-            if (!aiMessageCreated) {
-              aiMessageCreated = true;
-              setLoading(false);
-              setMessages((m) => [
-                ...m, 
-                { id: aiMessageId, role: "ai", content: "", sources: [], time: getCurrentTime() }
-              ]);
-            }
-
-            try {
-              const parsed = JSON.parse(dataStr);
-              if (parsed.type === "sources") {
-                setMessages((m) => m.map((msg) =>
-                  msg.id === aiMessageId ? { ...msg, sources: parsed.sources } : msg
-                ));
-              } else if (parsed.type === "chunk") {
-                setMessages((m) => m.map((msg) =>
-                  msg.id === aiMessageId ? { ...msg, content: msg.content + parsed.content } : msg
-                ));
-              } else if (parsed.type === "error") {
-                setMessages((m) => m.map((msg) =>
-                  msg.id === aiMessageId ? { ...msg, content: msg.content + "\n\nError: " + parsed.content } : msg
-                ));
-              }
-            } catch (err) {
-              console.error("Stream parse error:", err, dataStr);
-            }
+        for (const event of events) {
+          if (handleEvent(event)) {
+            finished = true;
+            break;
           }
         }
+        if (done) break;
       }
+      if (finished) reader.cancel().catch(() => {});
     } catch (e) {
-      if (!aiMessageCreated) {
-        setMessages((m) => [...m, { id: aiMessageId, role: "ai", content: "(Cannot reach server/Network error)", time: getCurrentTime() }]);
-      } else {
-        setMessages((m) => m.map((msg) => 
-          msg.id === aiMessageId ? { ...msg, content: msg.content + "\n\n(Cannot reach server/Network error)" } : msg
-        ));
-      }
+      if (e.name === "AbortError") return; // user switched vehicle mid-answer
+      appendToAiMessage((aiMessageCreated ? "\n\n" : "") + "(Cannot reach server/Network error)");
     } finally {
-      setLoading(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -139,10 +182,13 @@ export function useRagAssistant() {
     messages,
     loading,
     vehicles,
+    vehiclesLoading,
     activeVehicle,
-    vehicleLoading,
+    loadingVehicleId,
+    vehicleError,
     serverActive,
     serverLoading,
+    model,
     selectVehicle,
     askQuestion,
     indexReady: !!activeVehicle,

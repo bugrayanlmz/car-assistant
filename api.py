@@ -1,46 +1,42 @@
+import json
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_pinecone import PineconeEmbeddings, PineconeVectorStore
+from pydantic import BaseModel, Field
 
 load_dotenv()
 
-try:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    from langchain_pinecone import PineconeVectorStore
-    from langchain_core.prompts import ChatPromptTemplate
-    from langchain_core.output_parsers import StrOutputParser
-    from langchain_core.runnables import RunnablePassthrough
-    from fastapi import FastAPI, HTTPException
-    from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import StreamingResponse
-    from pydantic import BaseModel
-    from langchain_pinecone import PineconeEmbeddings
-    import json
-except ImportError as e:
-    raise RuntimeError(f"Missing dependency: {e}")
-
-
-GOOGLE_API_KEY  = os.getenv("GOOGLE_API_KEY", "")
+BASE_DIR        = Path(__file__).resolve().parent
+VEHICLES_FILE   = BASE_DIR / "vehicles.json"
 LLM_MODEL       = "gemini-2.5-flash"
+EMBEDDING_MODEL = "multilingual-e5-large"
+
+GOOGLE_API_KEY      = os.getenv("GOOGLE_API_KEY", "")
+PINECONE_API_KEY    = os.getenv("PINECONE_API_KEY", "")
+PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "")
+
+# Comma-separated list, e.g. "https://myapp.com,http://localhost:5173". Defaults to any origin.
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 
 
-
-app = FastAPI(title="autohelper Vehicle Assistant")
+app = FastAPI(title="AutoHelper Vehicle Assistant")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,  # no cookies/auth are used; never combine credentials with "*"
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
-
-
-
-embedding_model   = None
-active_vehicle_id = None
-chain_instance    = None
-active_vehicle_name = None
 
 
 SYSTEM_PROMPT = """
@@ -63,32 +59,48 @@ PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
 ])
 
 
+_embedding_model = None
+# One chain per vehicle, shared by every user. The vehicle is sent with each
+# question, so users choosing different vehicles never affect each other.
+_chains: dict[str, dict] = {}
+
 
 def _get_embedding():
-    global embedding_model
-    if embedding_model is None:
-        print("Loading local embedding model...")
-        embedding_model = PineconeEmbeddings(
-    model="multilingual-e5-large",
-    pinecone_api_key=os.getenv("PINECONE_API_KEY")
-)
-    return embedding_model
+    global _embedding_model
+    if _embedding_model is None:
+        print("Connecting to Pinecone embedding service...")
+        _embedding_model = PineconeEmbeddings(
+            model=EMBEDDING_MODEL,
+            pinecone_api_key=PINECONE_API_KEY,
+        )
+    return _embedding_model
 
-def _get_vehicle_list():
+
+def _get_vehicle_list() -> list[dict]:
     try:
-        with open("vehicles.json", "r") as f:
+        with open(VEHICLES_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception as e:
-        print(f"Araç listesi okuma hatası: {e}")
+        print(f"Failed to read vehicle list: {e}")
         return []
 
-def _build_chain(vehicle_id: str):
+
+def _find_vehicle(vehicle_id: str) -> dict:
+    vehicle = next((v for v in _get_vehicle_list() if v.get("id") == vehicle_id), None)
+    if vehicle is None:
+        raise HTTPException(status_code=404, detail=f"Unknown vehicle: {vehicle_id}")
+    return vehicle
+
+
+def _build_chain(vehicle_id: str) -> dict:
+    if not PINECONE_INDEX_NAME:
+        raise RuntimeError("PINECONE_INDEX_NAME is not set in .env")
 
     db = PineconeVectorStore.from_existing_index(
-    index_name=os.getenv("PINECONE_INDEX_NAME"),
-    embedding=_get_embedding(),
-    namespace=vehicle_id
-)
+        index_name=PINECONE_INDEX_NAME,
+        embedding=_get_embedding(),
+        namespace=vehicle_id,
+    )
     retriever = db.as_retriever(search_kwargs={"k": 4})
     llm = ChatGoogleGenerativeAI(
         model=LLM_MODEL,
@@ -100,71 +112,95 @@ def _build_chain(vehicle_id: str):
     return {"chain": generation_chain, "retriever": retriever}
 
 
+def _get_chain(vehicle_id: str) -> dict:
+    if vehicle_id not in _chains:
+        _chains[vehicle_id] = _build_chain(vehicle_id)
+    return _chains[vehicle_id]
+
+
+def _page_number(metadata: dict):
+    # Pinecone returns numeric metadata as floats (e.g. 11.0), so accept both.
+    page = metadata.get("page")
+    if isinstance(page, (int, float)) and not isinstance(page, bool):
+        return int(page) + 1
+    return "?"
+
+
 @app.get("/vehicles")
 def get_vehicles():
     return {"vehicles": _get_vehicle_list()}
+
 
 @app.get("/status")
 def status():
     return {
         "active": True,
-        "active_vehicle": active_vehicle_id,
-        "ready": chain_instance is not None,
+        "model": LLM_MODEL,
         "total_vehicles": len(_get_vehicle_list()),
     }
+
 
 class SelectVehicleRequest(BaseModel):
     vehicle_id: str
 
+
 @app.post("/select_vehicle")
-def select_vehicle(data: SelectVehicleRequest):
-    global active_vehicle_id, active_vehicle_name, chain_instance
+async def select_vehicle(data: SelectVehicleRequest):
+    """Checks the vehicle exists and warms up its chain. Holds no per-user state."""
+    vehicle = _find_vehicle(data.vehicle_id)
     try:
-        v_list = _get_vehicle_list()
-        v_obj = next((v for v in v_list if v["id"] == data.vehicle_id), None)
-        active_vehicle_name = v_obj["name"] if v_obj else data.vehicle_id
-
-
-        chain_instance = _build_chain(data.vehicle_id)
-        active_vehicle_id = data.vehicle_id
-        return {"message": f"{active_vehicle_name} loaded successfully.", "vehicle_id": active_vehicle_id}
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Index not found for this vehicle.")
+        await run_in_threadpool(_get_chain, vehicle["id"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    return {"message": f"{vehicle['name']} loaded successfully.", "vehicle_id": vehicle["id"]}
+
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1)
+    vehicle_id: str
+
 
 @app.post("/ask")
 async def ask(data: AskRequest):
-    if not chain_instance:
-        raise HTTPException(status_code=400, detail="Please select a vehicle first.")
-    
+    question = data.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+
+    vehicle = _find_vehicle(data.vehicle_id)
+    try:
+        chain_instance = await run_in_threadpool(_get_chain, vehicle["id"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
     chain = chain_instance["chain"]
     retriever = chain_instance["retriever"]
 
     async def generate_sse():
         try:
-            docs = await retriever.ainvoke(data.question)
-            
+            docs = await retriever.ainvoke(question)
+
             sources = [
                 {
                     "file": Path(d.metadata.get("source", "?")).name,
-                    "page": d.metadata.get("page", 0) + 1 if isinstance(d.metadata.get("page"), int) else "?"
+                    "page": _page_number(d.metadata),
                 }
                 for d in docs
             ]
             yield f"data: {json.dumps({'type': 'sources', 'sources': sources})}\n\n"
 
             formatted_docs = "\n\n".join(d.page_content for d in docs)
-            
-            async for chunk in chain.astream({"input": data.question, "context": formatted_docs, "vehicle_name": active_vehicle_name}):
+
+            async for chunk in chain.astream({
+                "input": question,
+                "context": formatted_docs,
+                "vehicle_name": vehicle["name"],
+            }):
                 yield f"data: {json.dumps({'type': 'chunk', 'content': chunk})}\n\n"
-                
+
             yield "data: [DONE]\n\n"
-            
+
         except Exception as e:
+            print(f"/ask failed: {e!r}")
             yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
 
     return StreamingResponse(generate_sse(), media_type="text/event-stream")

@@ -6,21 +6,22 @@ import Message from "./components/Message";
 import ThinkingBubble from "./components/ThinkingBubble";
 import InputArea from "./components/InputArea";
 import EmptyState from "./components/EmptyState";
-import ConfirmModal from "./components/ConfirmModal";
 
 export default function App() {
   const [inputVal, setInputVal] = useState("");
-  const [resetModalOpen, setResetModalOpen] = useState(false);
   const messagesEndRef = useRef(null);
 
   const {
     messages,
     loading,
     vehicles,
+    vehiclesLoading,
     activeVehicle,
-    vehicleLoading,
+    loadingVehicleId,
+    vehicleError,
     serverActive,
     serverLoading,
+    model,
     selectVehicle,
     askQuestion,
     indexReady,
@@ -37,7 +38,7 @@ export default function App() {
   };
 
   const handleSuggestion = (text) => {
-    if (!indexReady) return;
+    if (!indexReady || loading) return;
     askQuestion(text);
   };
 
@@ -45,8 +46,10 @@ export default function App() {
     <div className="app">
       <Sidebar
         vehicles={vehicles}
+        vehiclesLoading={vehiclesLoading}
         activeVehicle={activeVehicle}
-        vehicleLoading={vehicleLoading}
+        loadingVehicleId={loadingVehicleId}
+        vehicleError={vehicleError}
         onSelectVehicle={selectVehicle}
       />
 
@@ -54,6 +57,7 @@ export default function App() {
         <ChatHeader
           serverActive={serverActive}
           serverLoading={serverLoading}
+          model={model}
           activeVehicle={activeVehicle}
         />
 
@@ -76,12 +80,6 @@ export default function App() {
           indexReady={indexReady}
         />
       </main>
-
-      <ConfirmModal
-        isOpen={resetModalOpen}
-        onClose={() => setResetModalOpen(false)}
-        onConfirm={() => {}}
-      />
     </div>
   );
 }

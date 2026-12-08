@@ -14,8 +14,7 @@ env/
 # Logs
 *.log
 
-# Database & Uploaded Files
-chroma_dbs/
+# Vehicle manuals (PDFs are not committed)
 manuals/*
 !manuals/.gitkeep
 

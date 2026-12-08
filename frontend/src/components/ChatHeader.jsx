@@ -1,6 +1,8 @@
 import { Wifi, WifiOff, Loader2 } from "lucide-react";
 
-export default function ChatHeader({ serverActive, serverLoading, activeVehicle }) {
+const badgeStyle = { display: "flex", alignItems: "center", gap: "5px" };
+
+export default function ChatHeader({ serverActive, serverLoading, model, activeVehicle }) {
   const title = activeVehicle ? activeVehicle.name : "Vehicle Assistant";
 
   return (
@@ -8,15 +10,15 @@ export default function ChatHeader({ serverActive, serverLoading, activeVehicle 
       <div className="chat-title">{title}</div>
       <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
         {serverLoading ? (
-          <span className="model-badge" style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+          <span className="model-badge" style={badgeStyle}>
             <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} /> Connecting…
           </span>
         ) : serverActive ? (
-          <span className="model-badge" style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-            <Wifi size={12} /> Gemini 2.5 Flash
+          <span className="model-badge" style={badgeStyle}>
+            <Wifi size={12} /> {model || "Connected"}
           </span>
         ) : (
-          <span className="model-badge" style={{ display: "flex", alignItems: "center", gap: "5px", color: "var(--danger)" }}>
+          <span className="model-badge" style={{ ...badgeStyle, color: "var(--danger)" }}>
             <WifiOff size={12} /> Disconnected
           </span>
         )}

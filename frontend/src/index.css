@@ -5,6 +5,7 @@
   --surface:  #fafafa;
   --panel:    #ffffff;
   --border:   rgba(0, 0, 0, 0.16);
+  --border-soft: rgba(0, 0, 0, 0.08);
   --accent:   #61a5c2;
   --accent2:  #89c2d9;
   --text:     #1c1c1c;
@@ -50,17 +51,10 @@ html, body, #root {
 }
 
 .logo { display: flex; align-items: center; gap: 10px; }
-.logo-icon {
-  width: 36px; height: 36px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 16px;
-}
 .logo-text { font-family: var(--font-sans); font-size: 24px; font-weight: 600; letter-spacing: -0.5px; }
 .logo-text span { color: var(--accent); font-style: normal; }
 
-.upload-section { display: flex; flex-direction: column; gap: 12px; }
+.garage-section { display: flex; flex-direction: column; gap: 12px; }
 
 .section-label {
   font-size: 10px;
@@ -70,27 +64,25 @@ html, body, #root {
   font-weight: 500;
 }
 
-.drop-zone {
+.garage-empty {
   border: 1.5px dashed var(--border);
   border-radius: var(--radius);
   padding: 20px;
   text-align: center;
-  cursor: pointer;
-  transition: var(--transition);
   background: var(--panel);
-  position: relative;
-  overflow: hidden;
 }
-.drop-zone:hover, .drop-zone.drag-over {
-  border-color: var(--accent);
-  background: rgba(97, 165, 194, 0.05);
+.garage-empty-icon { display: flex; justify-content: center; margin-bottom: 6px; color: var(--muted); }
+.garage-empty-text { font-size: 12px; color: var(--muted); }
+
+.vehicle-list { display: flex; flex-direction: column; gap: 8px; }
+.vehicle-error {
+  font-size: 12px;
+  color: var(--danger);
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: 10px;
+  padding: 8px 12px;
 }
-.drop-zone input[type=file] {
-  position: absolute; inset: 0; opacity: 0; cursor: pointer;
-}
-.drop-icon { font-size: 24px; margin-bottom: 6px; }
-.drop-text { font-size: 12px; color: var(--muted); }
-.drop-text strong { color: var(--text); font-weight: 400; }
 
 /* ── Vehicle Cards (Garage) ──────────────────────────────────── */
 .vehicle-card {
@@ -133,56 +125,6 @@ html, body, #root {
   letter-spacing: 0.3px;
 }
 
-/* ── File Item (eski - kaldırılabilir) ───────────────────────── */
-.file-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  background: var(--panel);
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  font-size: 12px;
-  animation: slideIn 0.3s ease;
-}
-.file-item .file-icon { font-size: 14px; }
-.file-name { flex: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-status { font-size: 10px; }
-.file-status.ok      { color: var(--success); }
-.file-status.loading { color: var(--accent); }
-.file-status.err     { color: var(--danger); }
-
-
-.status-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 6px 0;
-}
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
-.status-dot.active  { background: var(--success); box-shadow: 0 0 6px var(--success); }
-.status-dot.loading { background: var(--accent); animation: pulse 1s infinite; }
-
-.reset-btn {
-  margin-top: auto;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  cursor: pointer;
-  transition: var(--transition);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.reset-btn:hover { border-color: var(--danger); color: var(--danger); background: rgba(255,107,107,0.05); }
-
 /* ── Chat area ───────────────────────────────────────────────── */
 .chat-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 
@@ -210,8 +152,10 @@ html, body, #root {
   padding: 32px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 28px;
 }
+/* Keep the conversation in a readable column on wide screens. */
+.messages > * { width: 100%; max-width: 800px; margin-inline: auto; }
 
 /* ── Empty state ─────────────────────────────────────────────── */
 .empty-state {
@@ -246,7 +190,7 @@ html, body, #root {
 /* ── Messages ────────────────────────────────────────────────── */
 .message { display: flex; flex-direction: column; gap: 6px; animation: fadeUp 0.3s ease; }
 .message.user { align-items: flex-end; }
-.message.ai   { align-items: flex-start; }
+.message.ai   { align-items: stretch; }
 
 .message-meta {
   font-size: 11px;
@@ -257,18 +201,24 @@ html, body, #root {
   padding: 0 4px;
 }
 
-.bubble {
-  max-width: 72%;
-  padding: 14px 18px;
-  border-radius: var(--radius);
-  font-size: 14px;
-  line-height: 1.7;
-  position: relative;
-}
-.message.user .bubble { background: var(--user-bg); border: 1px solid rgba(97, 165, 194, 0.1); border-bottom-right-radius: 4px; color: var(--text); }
-.message.ai  .bubble  { background: var(--ai-bg);   border: 1px solid var(--border);         border-bottom-left-radius: 4px;  color: var(--text); }
+.bubble { border-radius: var(--radius); color: var(--text); }
 
-.thinking { display: flex; align-items: center; gap: 5px; padding: 16px 20px; }
+/* User: compact bubble on the right, text exactly as typed. */
+.user-bubble {
+  max-width: 80%;
+  padding: 10px 16px;
+  background: var(--user-bg);
+  border-bottom-right-radius: 4px;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* AI: no box, reads like a document across the whole column. */
+.ai-bubble { padding: 0 4px; }
+
+.thinking { display: flex; align-items: center; gap: 5px; padding: 8px 4px; }
 .dot {
   width: 6px; height: 6px;
   border-radius: 50%;
@@ -278,18 +228,110 @@ html, body, #root {
 .dot:nth-child(2) { animation-delay: 0.2s; }
 .dot:nth-child(3) { animation-delay: 0.4s; }
 
-.sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* ── Markdown answer typography ──────────────────────────────── */
+/* The global reset removes all margins/padding, so lists, headings and
+   paragraphs need their spacing restored here. */
+.markdown { font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child  { margin-bottom: 0; }
+
+.markdown p { margin: 0 0 14px; }
+
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.2px;
+  margin: 26px 0 10px;
+}
+.markdown h1 { font-size: 21px; }
+.markdown h2 { font-size: 18px; }
+.markdown h3 { font-size: 16px; }
+.markdown h4 { font-size: 15px; }
+
+.markdown ul, .markdown ol { margin: 0 0 14px; padding-left: 24px; }
+.markdown li { margin: 6px 0; padding-left: 4px; }
+.markdown li > ul, .markdown li > ol { margin: 6px 0 0; }
+.markdown li > p { margin: 0; }
+.markdown ul li::marker { color: var(--accent); }
+.markdown ol li::marker { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.markdown strong { font-weight: 600; }
+.markdown em { font-style: italic; }
+.markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+.markdown hr { border: none; border-top: 1px solid var(--border-soft); margin: 22px 0; }
+
+.markdown blockquote {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: rgba(97, 165, 194, 0.07);
+}
+.markdown blockquote > :last-child { margin-bottom: 0; }
+
+.markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background: var(--user-bg);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.markdown pre {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  background: var(--user-bg);
+  border-radius: 10px;
+  overflow-x: auto;
+}
+.markdown pre code { background: none; padding: 0; }
+
+.table-wrap {
+  margin: 0 0 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+}
+.markdown table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.markdown th, .markdown td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-soft);
+}
+.markdown th { background: var(--surface); font-weight: 600; white-space: nowrap; }
+.markdown tr:last-child td { border-bottom: none; }
+
+/* ── Sources ─────────────────────────────────────────────────── */
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+.sources-label {
+  font-size: 10px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 500;
+  margin-right: 4px;
+}
 .source-chip {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   background: rgba(97, 165, 194, 0.08);
-  border: 1px solid rgba(97, 165, 194, 0.15);
+  border: 1px solid rgba(97, 165, 194, 0.18);
   padding: 3px 10px;
   border-radius: 20px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
+.source-pages { color: var(--muted); }
 
 /* ── Input area ──────────────────────────────────────────────── */
 .input-area { padding: 20px 32px 28px; border-top: 1px solid var(--border); }
@@ -336,87 +378,10 @@ html, body, #root {
 .send-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
 .input-hint { font-size: 11px; color: var(--muted); text-align: center; margin-top: 10px; }
-
-/* ── Modals ────────────────────────────────────────────────── */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s ease;
-}
-
-.modal-content {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 32px;
-  width: 90%;
-  max-width: 400px;
-  text-align: center;
-  box-shadow: 0 20px 40px rgba(0,0,0,0.1);
-  animation: scaleUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.modal-icon {
-  font-size: 32px;
-  margin-bottom: 16px;
-}
-
-.modal-title {
-  font-family: var(--font-sans);
-  font-size: 20px;
-  font-weight: 500;
-  color: var(--text);
-  margin-bottom: 8px;
-}
-
-.modal-desc {
-  font-size: 13px;
-  color: var(--muted);
-  line-height: 1.5;
-  margin-bottom: 24px;
-}
-
-.modal-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.modal-actions button {
-  flex: 1;
-  padding: 12px;
-  border-radius: 12px;
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.btn-cancel {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-.btn-cancel:hover { background: var(--surface); color: var(--text); }
-
-.btn-danger {
-  background: var(--danger);
-  border: 1px solid var(--danger);
-  color: #fff;
-}
-.btn-danger:hover { opacity: 0.9; transform: translateY(-1px); }
+.input-wrapper, .input-hint { max-width: 800px; margin-left: auto; margin-right: auto; }
 
 /* ── Animations ──────────────────────────────────────────────── */
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes scaleUp { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
 @keyframes fadeUp  { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes bounce  { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } }
-@keyframes pulse   { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 @keyframes spin    { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
